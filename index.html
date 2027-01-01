@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="sl-hub-page" content="2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SL Hub">
+  <meta name="theme-color" content="#09090B">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <title>SL Hub</title>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center;
+      background:#09090B; color:#FAFAFA; font-family:"Pretendard","Malgun Gothic",-apple-system,BlinkMacSystemFont,sans-serif; }
+    img { border-radius:16px; } b { font-size:20px; } p { margin:0; max-width:320px; font-size:14px; line-height:1.6; color:#A1A1AA; }
+    button { width:100%; max-width:320px; height:52px; border:none; border-radius:12px; background:#FAFAFA; color:#09090B; font-size:16px; font-weight:600; cursor:pointer; }
+    button.quiet { background:#18181B; color:#FAFAFA; } [hidden] { display:none; }
+  </style>
+</head>
+<body>
+  <img src="icon-192.png" alt="" width="72" height="72">
+  <b>SL Hub</b>
+  <p id="text" role="status">PC에 연결하는 중입니다</p>
+  <button id="main" hidden></button>
+  <button id="other" class="quiet" hidden></button>
+  <script>
+    // The one address that stays. It looks up today's address of the PC and goes there; a phone that was told to be remembered
+    // adds a signature made with its own key, good for that address and the next few minutes only.
+    //   #keep=<phone>.<key>  remember this phone   #forget  do not any more   #install  stay here to be put on the home screen
+    const GIST_ID = "2d796425e325e4fb9b61ce1019b62c92", GIST_USER = "sw4860", GIST_FILE = "tunnel.json", KEY = "sl_hub_phone";
+    const $ = id => document.getElementById(id), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+    const say = t => { $("text").textContent = t; };
+    const button = (id, text, go) => { const b = $(id); b.textContent = text; b.onclick = go; b.hidden = !text; };
+    let ask = null;
+    addEventListener("beforeinstallprompt", e => { e.preventDefault(); ask = e; if (location.hash === "#install") install(); });
+
+    async function address() {
+      const get = async (url, pick) => { try { const r = await fetch(url, { cache: "no-store" }); return r.ok ? pick(await r.json()) : ""; } catch (_) { return ""; } };
+      const url = await get("https://api.github.com/gists/" + GIST_ID, j => JSON.parse(j.files[GIST_FILE].content).url)
+        || await get(`https://gist.githubusercontent.com/${GIST_USER}/${GIST_ID}/raw/${GIST_FILE}?t=${Date.now()}`, j => j.url);
+      return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/?$/i.test(url || "") ? new URL(url) : null;
+    }
+    async function signed(host) {
+      const [phone, key] = (localStorage.getItem(KEY) || "").split("."), at = Math.floor(Date.now() / 1000), raw = s => new TextEncoder().encode(s);
+      if (!key) return "";
+      const k = await crypto.subtle.importKey("raw", raw(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      return `#hello=${phone}.${at}.${hex(await crypto.subtle.sign("HMAC", k, raw(host + "|" + at)))}`;
+    }
+    async function go() {
+      button("main", ""); button("other", "");
+      say("PC에 연결하는 중입니다");
+      const to = await address();
+      if (to) { location.replace(to.origin + "/" + await signed(to.host)); return; }
+      say("PC를 찾지 못했습니다. PC가 켜져 있고 SL Hub가 실행 중인지, 휴대폰이 인터넷에 연결돼 있는지 확인해 주세요.");
+      button("main", "다시 연결하기", go);
+    }
+    function install() {
+      const apple = /iPhone|iPad/.test(navigator.userAgent);
+      say(ask ? "홈 화면에 SL Hub 아이콘을 만듭니다." : apple ? "아래 공유 버튼을 누르고 \u201c홈 화면에 추가\u201d를 고르세요." : "브라우저 메뉴(⋮)에서 \u201c홈 화면에 추가\u201d를 고르세요.");
+      button("main", ask ? "앱으로 설치" : "", async () => { ask.prompt(); const { outcome } = await ask.userChoice; ask = null; if (outcome === "accepted") { say("설치했습니다. 이제 홈 화면의 SL Hub로 여세요."); button("main", ""); } else install(); });
+      button("other", "그냥 열기", () => { history.replaceState(null, "", location.pathname); go(); });
+    }
+    (() => {
+      const keep = /^#keep=(\w{16}\.\w{64})$/.exec(location.hash);
+      try { if (keep) localStorage.setItem(KEY, keep[1]); if (location.hash === "#forget") localStorage.removeItem(KEY); } catch (_) {}
+      if (location.hash === "#install") { install(); return; }
+      if (location.hash) history.replaceState(null, "", location.pathname);
+      go();
+    })();
+  </script>
+</body>
+</html>
